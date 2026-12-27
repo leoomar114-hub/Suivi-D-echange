@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Suivi d’échange</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+:root{--bg:#eef2f4;--card:#fff;--ink:#12303f;--line:#cbd8de;--acc:#0b6e75}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0e1c24;--card:#162a35;--ink:#e4eef2;--line:#2b4450;--acc:#3fb5bd}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{max-width:640px;margin:auto;padding:16px}h1{font-size:1.4rem}
+input,select,textarea,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px;width:100%;margin:4px 0}
+.p{background:var(--acc);color:var(--bg)}.d{text-align:start;border-left:5px solid var(--acc)}
+label{display:block}fieldset{border:1px solid var(--line);border-radius:6px}
+</style>
+</head>
+<body><main><h1>Suivi d’échange</h1><p id="msg"></p><div id="app"></div></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+const db=window.supabase&&supabase.createClient("https://kobtgwpntdkalobfsmrf.supabase.co","sb_publishable_OClHy5QF97vhjnWtFW4K4Q_Kt_wBRFt");
+const ST=["En préparation","Déposé à la compagnie","Échange effectué","Conteneur restitué","Caution récupérée (clôturé)"];
+const CS=["Non préparé","Prêt","Déposé","Récupéré","Encaissé"];
+const TY=["Chèque de caution","Chèque d’échange","Chèque de vide","Chèque de surestaries"];
+const $=id=>document.getElementById(id), say=t=>$("msg").textContent=t||"";
+let staff=false,list=[],q="",who="";
+function el(t,p={},...c){const e=Object.assign(document.createElement(t),p);e.append(...c);return e}
+const show=(...c)=>$("app").replaceChildren(...c);
+const inp=(v,ph,type="text")=>el("input",{type,value:v||"",placeholder:ph||""});
+const sel=(o,v)=>{const s=el("select",{},...o.map(x=>el("option",{value:x},x)));s.value=v||o[0];return s};
+function login(){
+ const m=inp("","E-mail","email"),p=inp("","Mot de passe","password");
+ show(m,p,el("button",{className:"p",onclick:async()=>{const{error}=await db.auth.signInWithPassword({email:m.value.trim(),password:p.value});
+  if(error)say("Connexion impossible. Vérifiez l’e-mail et le mot de passe.");else start()}},"Se connecter"));
+}
+async function start(){
+ say("Chargement…");
+ const{data:{session}}=await db.auth.getSession();
+ if(!session){say();return login()}
+ who=session.user.email;
+ const a=await db.rpc("is_staff"), b=await db.from("dossiers").select("*").order("maj",{ascending:false});
+ if(a.error||b.error){say("Chargement impossible. Vérifiez la connexion.");return show(el("button",{onclick:start},"Réessayer"))}
+ staff=a.data;list=b.data;say();home();
+}
+function home(){
+ const s=inp(q,"Dossier, client, compagnie, n° de chèque","search"),box=el("div");
+ const draw=()=>{const r=list.filter(d=>JSON.stringify(d).toLowerCase().includes(q.toLowerCase()));
+  box.replaceChildren(...r.map(d=>el("button",{className:"d",onclick:()=>form(d)},el("b",{},d.ref+" — "+d.client),el("br"),(d.data.compagnie||"")+" | "+d.data.statut+(d.data.rectif==="Oui"?" | ⚠ Rectif":""))));
+  if(!r.length)box.append(el("p",{},"Aucun dossier."))};
+ s.oninput=()=>{q=s.value;draw()};
+ show(el("small",{},who+(staff?" (équipe)":" (client)")),...(staff?[el("button",{className:"p",onclick:()=>form()},"Ajouter un dossier")]:[]),s,box,
+  el("button",{onclick:start},"Actualiser"),el("button",{onclick:async()=>{await db.auth.signOut();list=[];q="";login()}},"Déconnexion"));
+ draw();
+}
+function form(d){
+ say();const x=d?d.data:{},ref=inp(d&&d.ref),cl=inp(d&&d.client),mail=inp(d&&d.client_email,"","email"),
+  comp=inp(x.compagnie),bl=inp(x.bl),tc=inp(x.tc),av=inp(x.avis),note=el("textarea",{value:x.note||""}),
+  mode=sel(["Chèque","Avis de débit"],x.mode),st=sel(ST,x.statut),
+  rec=sel(["Non","Oui"],x.rectif),recd=inp(x.rectifDetail);
+ const rows=TY.map(t=>{const c=(x.checks||[]).find(y=>y.type===t)||{};return{t,n:inp(c.num,"N° du chèque"),a:inp(c.montant,"Montant"),s:sel(CS,c.etat)}});
+ const ch=el("div",{},...rows.map(r=>el("fieldset",{},el("legend",{},r.t),r.n,r.a,r.s)));
+ const L=(t,i)=>el("label",{},t,i),avb=L("N° de l’avis de débit",av),recb=L("Détail de la rectif",recd);
+ const tog=()=>{ch.hidden=mode.value!=="Chèque";avb.hidden=!ch.hidden;recb.hidden=rec.value!=="Oui"};mode.onchange=tog;rec.onchange=tog;tog();
+ const f=el("fieldset",{disabled:!staff},L("N° de dossier",ref),L("Client",cl),...(staff?[L("E-mail du client",mail)]:[]),L("Compagnie maritime",comp),L("N° B/L",bl),L("N° des conteneurs",tc),L("Rectif",rec),recb,L("Mode d’échange",mode),ch,avb,L("Statut",st),L("Remarques (visibles par le client)",note));
+ const save=el("button",{className:"p",onclick:async()=>{
+  if(!ref.value.trim()||!cl.value.trim())return say("Saisissez le n° de dossier et le client.");
+  const row={ref:ref.value.trim(),client:cl.value.trim(),client_email:mail.value.trim()||null,maj:new Date().toISOString(),
+   data:{compagnie:comp.value,bl:bl.value,tc:tc.value,rectif:rec.value,rectifDetail:recd.value,avis:av.value,note:note.value,mode:mode.value,statut:st.value,checks:rows.map(r=>({type:r.t,num:r.n.value,montant:r.a.value,etat:r.s.value}))}};
+  save.disabled=true;
+  const{error}=d?await db.from("dossiers").update(row).eq("id",d.id).select().single():await db.from("dossiers").insert(row);
+  if(error){save.disabled=false;say("Enregistrement impossible.")}else start()}},"Enregistrer");
+ show(f,...(staff?[save]:[]),el("button",{onclick:home},"Retour"));scrollTo(0,0);
+}
+if(db)start();else say("Vérifiez la connexion Internet.");
+</script>
+</body>
+</html>
